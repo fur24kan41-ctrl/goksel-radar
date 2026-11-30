@@ -16,7 +16,7 @@ Türkiye ve çevresindeki sivil hava trafiğini canlı izleyen, radar temalı bi
 ## Kurulum
 
 ```bash
-git clone [https://github.com/fur24kan41-ctrl/goksel-radar.git](https://github.com/fur24kan41-ctrl/goksel-radar.git)
+git clone https://github.com/fur24kan41-ctrl/goksel-radar.git
 cd goksel-radar
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
