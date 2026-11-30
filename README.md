@@ -19,11 +19,11 @@ veya kısa süre içinde girecek rotadaysa sesli ve görsel uyarı verilir.
 
 ```bash
 git clone https://github.com/fur24kan41-ctrl/goksel-radar.git
-cd göksel-radar
+cd goksel-radar
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-python goksel-radar.py
+python göksel-radar.py
 ```
 
 Tarayıcıda `http://localhost:5000` adresini aç.
