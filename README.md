@@ -19,7 +19,7 @@ veya kısa süre içinde girecek rotadaysa sesli ve görsel uyarı verilir.
 
 ```bash
 git clone https://github.com/fur24kan41-ctrl/goksel-radar.git
-cd goksel-radar
+cd göksel-radar
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
