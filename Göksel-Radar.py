@@ -1,9 +1,10 @@
 import os
 import json
 import time
+import re
 import threading
 import requests
-from flask import Flask, Response, jsonify
+from flask import Flask, Response, jsonify, request
 
 app = Flask(__name__)
 
@@ -373,6 +374,52 @@ RADAR_HTML = r"""
         #sb-line { height: 5px; border: 1.5px solid #c9d1d9; border-top: none; }
         .ac-btns.two .mini-action-btn { font-size: 9px; padding: 5px 4px; }
 
+        /* UÇAK FOTOĞRAFI VE YENİ MODLAR */
+        .ac-photo { display: none; margin: 0 0 8px; border-radius: 9px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .1); }
+        .ac-photo img { display: block; width: 100%; max-height: 150px; object-fit: cover; }
+        .ph-credit { font-size: 8.5px; color: var(--dim); padding: 4px 6px; background: rgba(0, 0, 0, .35); }
+        body.cinema .top-header, body.cinema .left-toolbar, body.cinema .widgets, body.cinema .intel-drawer,
+        body.cinema .bottom-left-hud, body.cinema .bottom-right-nav, body.cinema .bottom-bar { opacity: 0 !important; pointer-events: none !important; transition: opacity .5s ease; }
+        body.intro-run .toasts, body.intro-run #emerg-banner { opacity: 0 !important; }
+        .ac-card .ac-btns { margin: 0 0 6px; }
+        .iw-hello { font-size: 11px; letter-spacing: 6px; color: var(--cyan); margin-bottom: 8px; opacity: .85; }
+        @media (max-height: 1000px) {
+            .left-toolbar { flex-wrap: wrap; max-height: calc(100vh - 92px); align-content: flex-start; }
+            .widgets { left: 124px; }
+            .bottom-left-hud { left: 124px; }
+        }
+
+        /* AÇILIŞ ANİMASYONU */
+        #intro { position: fixed; inset: 0; z-index: 100; cursor: pointer; transition: opacity 1.1s ease; }
+        #intro.out { opacity: 0; pointer-events: none; }
+        #intro-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+        .intro-welcome {
+            position: absolute; left: 0; width: 100%; bottom: 3vh; text-align: center; pointer-events: none;
+            opacity: 0; transform: translateY(26px);
+            transition: opacity 2.6s ease, transform 3s cubic-bezier(.2, .7, .2, 1);
+        }
+        .intro-welcome.show { opacity: 1; transform: none; }
+        .iw-title {
+            font-family: 'Rajdhani', sans-serif; font-weight: 700; font-size: clamp(26px, 4.2vw, 46px);
+            color: var(--gold); letter-spacing: .2em; padding-left: .2em; text-shadow: 0 0 22px rgba(223, 177, 91, .45);
+            transition: letter-spacing 3.4s cubic-bezier(.2, .7, .2, 1), padding-left 3.4s cubic-bezier(.2, .7, .2, 1);
+        }
+        .intro-welcome.show .iw-title { letter-spacing: .5em; padding-left: .5em; }
+        .iw-sub { font-size: 10px; color: var(--mute); letter-spacing: 3px; margin-top: 8px; }
+        .iw-bar { width: 190px; height: 2px; background: rgba(255, 255, 255, .1); margin: 16px auto 0; border-radius: 2px; overflow: hidden; }
+        .iw-bar i { display: block; height: 100%; width: 0; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+        #intro-skip {
+            position: absolute; right: 22px; bottom: 18px; padding: 7px 14px; border-radius: 10px; font-size: 10px; font-weight: 600; letter-spacing: 1px;
+            color: #c9d1d9; cursor: pointer; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .14);
+        }
+        #intro-skip:hover { background: rgba(255, 255, 255, .13); color: #fff; }
+
+        /* PANELLERİN SIRAYLA AÇILMASI */
+        .rv-wait { opacity: 0 !important; pointer-events: none !important; }
+        .rv-in { animation: rvIn 1.2s cubic-bezier(.2, .7, .2, 1) both; }
+        .left-toolbar.rv-in > * { animation: rvIn .7s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 75ms + 250ms); }
+        @keyframes rvIn { from { opacity: 0; transform: translateY(16px) scale(.96); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
         @media (max-width: 820px) {
             .sys-metrics { display: none; }
             .intel-drawer { width: calc(100vw - 32px); }
@@ -434,6 +481,15 @@ RADAR_HTML = r"""
         <button id="btn-vectors" class="tool-btn" data-act="vectors" data-tip="Hız vektörleri (1 dk ilerisi)  [V]">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="18" r="2"/><path d="M7.5 16.5L19 5M19 5h-6M19 5v6"/></svg>
         </button>
+        <button id="btn-heat" class="tool-btn" data-act="heat" data-tip="Trafik yoğunluk ısı haritası  [H]">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/></svg>
+        </button>
+        <button id="btn-tour" class="tool-btn" data-act="tour" data-tip="Oto gezi: uçaktan uçağa geç  [E]">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-cinema" class="tool-btn" data-act="cinema" data-tip="Sinematik mod: arayüzü gizle  [C]">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg>
+        </button>
         <button id="btn-widgets" class="tool-btn" data-act="widgets" data-tip="Yan widget'ları göster / gizle  [W]">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
         </button>
@@ -462,6 +518,23 @@ RADAR_HTML = r"""
             <div><div class="ac-call" id="c-call">—</div><div class="ac-sub" id="c-sub"></div></div>
             <button class="mini-action-btn danger" data-act="deselect" title="Seçimi kaldır (Esc)">✕</button>
         </div>
+        <div class="ac-btns">
+            <button class="mini-action-btn" id="btn-follow" data-act="follow">TAKİP ET</button>
+            <button class="mini-action-btn" data-act="zoneHere">ALAN KUR</button>
+            <button class="mini-action-btn" id="btn-watch" data-act="watch">★ İZLE</button>
+        </div>
+        <div class="ac-btns two">
+            <button class="mini-action-btn" data-act="note">DEFTERE EKLE</button>
+            <button class="mini-action-btn" data-act="fr24">DETAY</button>
+            <button class="mini-action-btn" data-act="photo">FOTOĞRAF</button>
+            <button class="mini-action-btn" data-act="copy">KOPYALA</button>
+        </div>
+        <div class="ac-photo" id="c-photo"></div>
+        <div class="t-row"><span>MODEL</span><span id="c-model">—</span></div>
+        <div class="t-row"><span>TESCİL</span><span id="c-reg">—</span></div>
+        <div class="t-row"><span>İŞLETMECİ</span><span id="c-opr">—</span></div>
+        <div class="t-row"><span>ROTA</span><span id="c-route">—</span></div>
+        <div class="t-row"><span>VARIŞA KALAN</span><span id="c-dest">—</span></div>
         <div class="t-row"><span>HAVAYOLU</span><span id="c-air">—</span></div>
         <div class="t-row"><span>ICAO24 KODU</span><span id="c-icao">—</span></div>
         <div class="t-row"><span>MENŞEİ ÜLKE</span><span id="c-country" style="color:#d1b3ff;">—</span></div>
@@ -476,17 +549,6 @@ RADAR_HTML = r"""
         <div class="t-row"><span>TAHMİNİ GİRİŞ</span><span id="c-eta">—</span></div>
         <div class="sp-lbl"><span>İRTİFA GEÇMİŞİ</span><span id="c-sp-a-v"></span></div><div id="c-sp-alt"></div>
         <div class="sp-lbl"><span>HIZ GEÇMİŞİ</span><span id="c-sp-s-v"></span></div><div id="c-sp-spd"></div>
-        <div class="ac-btns">
-            <button class="mini-action-btn" id="btn-follow" data-act="follow">TAKİP ET</button>
-            <button class="mini-action-btn" data-act="zoneHere">ALAN KUR</button>
-            <button class="mini-action-btn" id="btn-watch" data-act="watch">★ İZLE</button>
-        </div>
-        <div class="ac-btns two">
-            <button class="mini-action-btn" data-act="note">DEFTERE EKLE</button>
-            <button class="mini-action-btn" data-act="fr24">DETAY</button>
-            <button class="mini-action-btn" data-act="photo">FOTOĞRAF</button>
-            <button class="mini-action-btn" data-act="copy">KOPYALA</button>
-        </div>
     </div>
 
     <div class="wdg glass w-extra" data-w="scope">
@@ -606,11 +668,13 @@ RADAR_HTML = r"""
             <div class="set-row"><span>Çağrı kodu etiketleri</span><label class="sw"><input type="checkbox" data-set="labels"><span></span></label></div>
             <div class="set-row"><span>Tüm uçak izleri</span><label class="sw"><input type="checkbox" data-set="trails"><span></span></label></div>
             <div class="set-row"><span>Havalimanları</span><label class="sw"><input type="checkbox" data-set="airports"><span></span></label></div>
+            <div class="set-row"><span>Trafik ısı haritası<small>Son taramalardaki uçak yoğunluğu, hava koridorlarını gösterir</small></span><label class="sw"><input type="checkbox" data-set="heat"><span></span></label></div>
             <div class="set-row"><span>Hız vektörleri<small>Her uçağın 1 dk sonraki konumuna çizgi</small></span><label class="sw"><input type="checkbox" data-set="vectors"><span></span></label></div>
             <div class="set-row"><span>Yan widget'lar</span><label class="sw"><input type="checkbox" data-set="widgets"><span></span></label></div>
             <div class="set-row"><span>Radar rengi</span>
                 <select class="set-select" data-set="accent"><option value="cyan">Camgöbeği</option><option value="green">Radar yeşili</option><option value="amber">Kehribar</option><option value="violet">Mor</option></select></div>
             <div class="sec-hdr"><span>SİSTEM</span></div>
+            <div class="set-row"><span>Açılış animasyonu<small>Sayfa açılırken radar ve hoş geldiniz sahnesi</small></span><label class="sw"><input type="checkbox" data-set="intro"><span></span></label></div>
             <div class="t-row"><span>API modu</span><span id="s-mode">—</span></div>
             <div class="t-row"><span>Kalan kredi</span><span id="s-credit">—</span></div>
             <div class="t-row"><span>Veri yaşı</span><span id="s-age">—</span></div>
@@ -679,9 +743,22 @@ RADAR_HTML = r"""
                 <div><span>Kuzeyi yukarı al</span><kbd>N</kbd></div><div><span>Tam ekran</span><kbd>F</kbd></div>
                 <div><span>Hız vektörleri</span><kbd>V</kbd></div><div><span>Yan widget'lar</span><kbd>W</kbd></div>
                 <div><span>Seçili uçağı izleme listesine ekle</span><kbd>U</kbd></div><div><span>Seçili uçağı deftere ekle</span><kbd>B</kbd></div>
+                <div><span>Trafik ısı haritası</span><kbd>H</kbd></div><div><span>Sinematik mod (arayüzü gizle)</span><kbd>C</kbd></div><div><span>Oto gezi (uçaktan uçağa)</span><kbd>E</kbd></div><div><span>Açılışı atla</span><kbd>Boşluk</kbd></div>
                 <div><span>Seçimi / aracı iptal et</span><kbd>Esc</kbd></div><div><span>Haritaya çift tıkla</span><kbd>hızlı alan</kbd></div>
             </div>
         </div>
+    </div>
+
+    <!-- AÇILIŞ ANİMASYONU -->
+    <div id="intro">
+        <canvas id="intro-canvas"></canvas>
+        <div class="intro-welcome" id="intro-welcome">
+            <div class="iw-hello" id="intro-hello"></div>
+            <div class="iw-title">HOŞ GELDİNİZ</div>
+            <div class="iw-sub">GÖKSEL · SİVİL HAVA SAHASI VE SPOTTER RADARI</div>
+            <div class="iw-bar"><i id="intro-bar"></i></div>
+        </div>
+        <button id="intro-skip" type="button">ATLA ›</button>
     </div>
 
     <script>
@@ -712,7 +789,7 @@ RADAR_HTML = r"""
         const LS = 'goksel.v2';
         const DEF = { refresh: 10, units: 'av', eta: 5, sound: true, voice: true, ignoreGround: true, warn: true, smooth: true,
                       trails: false, labels: false, airports: false, terminator: true, sweep: 'normal', defaultRadius: 15, hideGround: false,
-                      vectors: false, widgets: true, accent: 'cyan', wcol: {} };
+                      vectors: false, widgets: true, accent: 'cyan', wcol: {}, intro: true, heat: false };
         const S = Object.assign({}, DEF);
         const F = { alt: 'all', q: '' };
         let zones = [], activeId = null, zoneSeq = 0;
@@ -833,7 +910,7 @@ RADAR_HTML = r"""
 
         const emptyLine = () => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: [] }, properties: {} });
         const emptyMulti = () => ({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [] }, properties: {} });
-        const SRC = { trailsAll: emptyMulti(), trailSel: emptyLine(), pred: emptyLine(), ruler: emptyLine() };
+        const SRC = { trailsAll: emptyMulti(), trailSel: emptyLine(), pred: emptyLine(), ruler: emptyLine(), routeSel: emptyLine(), heat: { type: 'FeatureCollection', features: [] } };
         function setSrc(id, key, data) { SRC[key] = data; const s = map.getSource(id); if (s) s.setData(data); }
         function addSrc(id, data, layers) {
             if (map.getSource(id)) return;
@@ -862,6 +939,13 @@ RADAR_HTML = r"""
             addSrc('trail-sel', SRC.trailSel, [{ id: 'trail-sel-l', type: 'line', paint: { 'line-color': '#dfb15b', 'line-width': 2.4, 'line-opacity': 0.95 } }]);
             addSrc('pred', SRC.pred, [{ id: 'pred-l', type: 'line', paint: { 'line-color': '#00e5ff', 'line-width': 1.6, 'line-dasharray': [2, 2], 'line-opacity': 0.8 } }]);
             addSrc('ruler', SRC.ruler, [{ id: 'ruler-l', type: 'line', paint: { 'line-color': '#dfb15b', 'line-width': 2, 'line-dasharray': [3, 2] } }]);
+            addSrc('heat-src', SRC.heat, [{ id: 'heat-l', type: 'heatmap', layout: { visibility: S.heat ? 'visible' : 'none' }, paint: {
+                'heatmap-weight': 1,
+                'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 3, 0.7, 8, 1.6],
+                'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 3, 14, 8, 32],
+                'heatmap-opacity': 0.8,
+                'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(0,0,0,0)', 0.2, 'rgba(0,229,255,0.35)', 0.5, 'rgba(223,177,91,0.65)', 0.8, 'rgba(255,145,0,0.85)', 1, 'rgba(255,82,82,0.95)'] } }]);
+            addSrc('route-sel', SRC.routeSel, [{ id: 'route-sel-l', type: 'line', paint: { 'line-color': '#dfb15b', 'line-width': 1.6, 'line-dasharray': [4, 3], 'line-opacity': 0.85 } }]);
         }
         const HAS_GLOBE = typeof map.setProjection === 'function';
         map.on('style.load', () => { if (HAS_GLOBE) { try { map.setProjection({ type: curProj }); } catch (e) {} } initLayers(); });
@@ -888,7 +972,7 @@ RADAR_HTML = r"""
             svg.setAttribute('width', sz); svg.setAttribute('height', sz);
             svg.setAttribute('fill', c); svg.style.transform = 'rotate(' + a.heading + 'deg)';
             svg.style.filter = 'drop-shadow(0 0 3px ' + c + ')';
-            el.lastChild.textContent = callOf(a);
+            el.lastChild.textContent = callOf(a) + (tipOf(a) ? ' · ' + tipOf(a) : '');
             el.title = callOf(a) + ' · ' + a.country;
             el.style.display = pass(a) ? '' : 'none';
             el.classList.toggle('watch', matchWatch(a));
@@ -919,7 +1003,7 @@ RADAR_HTML = r"""
             }
             $('entity-count').textContent = Object.keys(AC).length;
             COUNTS.push(Object.keys(AC).length); if (COUNTS.length > 90) COUNTS.shift();
-            updateTrailsAll(); updateEmergBanner();
+            heatSnap(list); updateTrailsAll(); updateEmergBanner();
         }
         function updateTrailsAll() {
             const lines = [];
@@ -957,6 +1041,183 @@ RADAR_HTML = r"""
             let p = [];
             if (!a.ground && a.velocity > 40) p = [[a.clng, a.clat], dest(a.clat, a.clng, a.heading, a.velocity * 0.514444 / 1000 * S.eta * 60)];
             setSrc('pred', 'pred', { type: 'Feature', geometry: { type: 'LineString', coordinates: p }, properties: {} });
+            const rc = routeCoords(a);
+            setSrc('route-sel', 'routeSel', { type: 'Feature', geometry: { type: 'LineString', coordinates: rc.length > 1 ? rc : [] }, properties: {} });
+        }
+
+        // ---------- UÇAK BİLGİSİ: MODEL, TESCİL, ROTA, FOTOĞRAF ----------
+        const TYPES = {
+            A318: 'Airbus A318', A319: 'Airbus A319', A320: 'Airbus A320', A321: 'Airbus A321', A19N: 'Airbus A319neo', A20N: 'Airbus A320neo', A21N: 'Airbus A321neo',
+            A332: 'Airbus A330-200', A333: 'Airbus A330-300', A338: 'Airbus A330-800neo', A339: 'Airbus A330-900neo', A342: 'Airbus A340-200', A343: 'Airbus A340-300', A346: 'Airbus A340-600',
+            A359: 'Airbus A350-900', A35K: 'Airbus A350-1000', A388: 'Airbus A380-800', A306: 'Airbus A300-600', A310: 'Airbus A310', BCS1: 'Airbus A220-100', BCS3: 'Airbus A220-300',
+            B732: 'Boeing 737-200', B733: 'Boeing 737-300', B734: 'Boeing 737-400', B735: 'Boeing 737-500', B736: 'Boeing 737-600', B737: 'Boeing 737-700', B738: 'Boeing 737-800', B739: 'Boeing 737-900',
+            B37M: 'Boeing 737 MAX 7', B38M: 'Boeing 737 MAX 8', B39M: 'Boeing 737 MAX 9', B3XM: 'Boeing 737 MAX 10',
+            B741: 'Boeing 747-100', B742: 'Boeing 747-200', B743: 'Boeing 747-300', B744: 'Boeing 747-400', B748: 'Boeing 747-8', B752: 'Boeing 757-200', B753: 'Boeing 757-300',
+            B762: 'Boeing 767-200', B763: 'Boeing 767-300', B764: 'Boeing 767-400', B772: 'Boeing 777-200', B77L: 'Boeing 777-200LR', B773: 'Boeing 777-300', B77W: 'Boeing 777-300ER', B778: 'Boeing 777-8', B779: 'Boeing 777-9',
+            B788: 'Boeing 787-8 Dreamliner', B789: 'Boeing 787-9 Dreamliner', B78X: 'Boeing 787-10 Dreamliner', MD11: 'McDonnell Douglas MD-11', MD82: 'McDonnell Douglas MD-82', MD83: 'McDonnell Douglas MD-83', MD88: 'McDonnell Douglas MD-88',
+            E170: 'Embraer E170', E75L: 'Embraer E175', E75S: 'Embraer E175', E190: 'Embraer E190', E195: 'Embraer E195', E290: 'Embraer E190-E2', E295: 'Embraer E195-E2',
+            CRJ2: 'Bombardier CRJ-200', CRJ7: 'Bombardier CRJ-700', CRJ9: 'Bombardier CRJ-900', CRJX: 'Bombardier CRJ-1000',
+            AT43: 'ATR 42-300', AT45: 'ATR 42-500', AT72: 'ATR 72', AT76: 'ATR 72-600', DH8A: 'Dash 8-100', DH8B: 'Dash 8-200', DH8C: 'Dash 8-300', DH8D: 'Dash 8 Q400', SF34: 'Saab 340', F100: 'Fokker 100', F70: 'Fokker 70', RJ85: 'Avro RJ85',
+            A124: 'Antonov An-124', A225: 'Antonov An-225', AN12: 'Antonov An-12', AN26: 'Antonov An-26', IL76: 'Ilyushin Il-76', IL96: 'Ilyushin Il-96', T154: 'Tupolev Tu-154', SU95: 'Sukhoi Superjet 100', C919: 'COMAC C919',
+            C172: 'Cessna 172', C182: 'Cessna 182', C208: 'Cessna 208 Caravan', PC12: 'Pilatus PC-12', SR22: 'Cirrus SR22', TBM9: 'TBM 900', BE20: 'King Air 200', BE9L: 'King Air 90',
+            C25A: 'Cessna CitationJet', C25B: 'Cessna CJ3', C25C: 'Cessna CJ4', C510: 'Cessna Citation Mustang', C525: 'Cessna CitationJet', C550: 'Cessna Citation II', C56X: 'Cessna Citation Excel', C680: 'Cessna Citation Sovereign', C750: 'Cessna Citation X',
+            CL30: 'Challenger 300', CL35: 'Challenger 350', CL60: 'Challenger 600', GLF4: 'Gulfstream IV', GLF5: 'Gulfstream V', GLF6: 'Gulfstream G650', GL5T: 'Global 5000', GL7T: 'Global 7500', GLEX: 'Global Express',
+            F2TH: 'Falcon 2000', F900: 'Falcon 900', FA7X: 'Falcon 7X', FA8X: 'Falcon 8X', E55P: 'Embraer Phenom 300', E50P: 'Embraer Phenom 100', LJ45: 'Learjet 45', H25B: 'Hawker 800', PC24: 'Pilatus PC-24',
+            EC35: 'Airbus H135', EC45: 'Airbus H145', EC30: 'Airbus H130', AS50: 'Airbus H125', AS65: 'Airbus Dauphin', B06: 'Bell 206', B412: 'Bell 412', R44: 'Robinson R44', S76: 'Sikorsky S-76', S92: 'Sikorsky S-92', A109: 'AgustaWestland AW109', A139: 'AgustaWestland AW139', H60: 'Sikorsky UH-60',
+            C130: 'Lockheed C-130 Hercules', C17: 'Boeing C-17', A400: 'Airbus A400M', K35R: 'Boeing KC-135'
+        };
+        const WORLD_APT = [
+            ['EGLL', 'Londra Heathrow', 51.4706, -0.4619], ['EGKK', 'Londra Gatwick', 51.1537, -0.1821], ['LFPG', 'Paris Charles de Gaulle', 49.0097, 2.5479], ['LFPO', 'Paris Orly', 48.7233, 2.3794],
+            ['EDDF', 'Frankfurt', 50.0379, 8.5622], ['EDDM', 'Münih', 48.3538, 11.7861], ['EDDB', 'Berlin Brandenburg', 52.3667, 13.5033], ['EHAM', 'Amsterdam Schiphol', 52.3105, 4.7683],
+            ['EBBR', 'Brüksel', 50.9014, 4.4844], ['LEMD', 'Madrid Barajas', 40.4983, -3.5676], ['LEBL', 'Barselona', 41.2974, 2.0833], ['LPPT', 'Lizbon', 38.7813, -9.1359],
+            ['LIRF', 'Roma Fiumicino', 41.8003, 12.2389], ['LIMC', 'Milano Malpensa', 45.6306, 8.7281], ['LGAV', 'Atina', 37.9364, 23.9445], ['LGTS', 'Selanik', 40.5197, 22.9709],
+            ['LOWW', 'Viyana', 48.1103, 16.5697], ['LSZH', 'Zürih', 47.4647, 8.5492], ['LKPR', 'Prag', 50.1008, 14.26], ['LHBP', 'Budapeşte', 47.4369, 19.2556],
+            ['LROP', 'Bükreş Otopeni', 44.5711, 26.0850], ['LBSF', 'Sofya', 42.6967, 23.4114], ['EPWA', 'Varşova Chopin', 52.1657, 20.9671], ['UUEE', 'Moskova Şeremetyevo', 55.9726, 37.4146],
+            ['UUDD', 'Moskova Domodedovo', 55.4088, 37.9063], ['ULLI', 'St. Petersburg', 59.8003, 30.2625], ['UKBB', 'Kiev Boryspil', 50.345, 30.8947], ['UBBB', 'Bakü Haydar Aliyev', 40.4675, 50.0467],
+            ['UGTB', 'Tiflis', 41.6692, 44.9547], ['UDYZ', 'Erivan Zvartnots', 40.1473, 44.3959], ['OMDB', 'Dubai', 25.2532, 55.3657], ['OMDW', 'Dubai Al Maktoum', 24.8967, 55.1614],
+            ['OMAA', 'Abu Dabi', 24.4330, 54.6511], ['OTHH', 'Doha Hamad', 25.2731, 51.6081], ['OERK', 'Riyad', 24.9576, 46.6988], ['OEJN', 'Cidde', 21.6796, 39.1565],
+            ['OKBK', 'Kuveyt', 29.2266, 47.9689], ['ORBI', 'Bağdat', 33.2625, 44.2346], ['ORER', 'Erbil', 36.2376, 43.9632], ['OIIE', 'Tahran İmam Humeyni', 35.4161, 51.1522],
+            ['OLBA', 'Beyrut', 33.8209, 35.4884], ['OJAI', 'Amman Queen Alia', 31.7226, 35.9932], ['LLBG', 'Tel Aviv Ben Gurion', 32.0114, 34.8867], ['HECA', 'Kahire', 30.1219, 31.4056],
+            ['LCLK', 'Larnaka', 34.8751, 33.6249], ['LCEN', 'Ercan', 35.1547, 33.4961], ['LMML', 'Malta', 35.8575, 14.4775], ['DTTA', 'Tunus', 36.851, 10.2272],
+            ['GMMN', 'Kazablanka', 33.3675, -7.5898], ['DAAG', 'Cezayir', 36.691, 3.2154], ['HAAB', 'Addis Ababa', 8.9779, 38.7993], ['VIDP', 'Delhi', 28.5562, 77.1],
+            ['OPKC', 'Karaçi', 24.9065, 67.1608], ['VHHH', 'Hong Kong', 22.308, 113.9185], ['WSSS', 'Singapur Changi', 1.3644, 103.9915], ['RKSI', 'Seul Incheon', 37.4602, 126.4407],
+            ['KJFK', 'New York JFK', 40.6413, -73.7781], ['KEWR', 'New York Newark', 40.6895, -74.1745], ['KORD', 'Chicago O\'Hare', 41.9742, -87.9073], ['KIAD', 'Washington Dulles', 38.9531, -77.4565],
+            ['CYYZ', 'Toronto Pearson', 43.6777, -79.6248], ['UTTT', 'Taşkent', 41.2579, 69.2812], ['UAAA', 'Almatı', 43.3521, 77.0405]
+        ];
+        let _apt = null;
+        function aptOf(code) {
+            if (!_apt) {
+                _apt = {};
+                WORLD_APT.forEach(a => { _apt[a[0]] = { n: a[1], lat: a[2], lng: a[3] }; });
+                AIRPORTS.forEach(a => { _apt[a.icao] = { n: a.name, lat: a.lat, lng: a.lng }; });
+            }
+            return _apt[code] || null;
+        }
+        const INFO = {}, infoQ = [], PHOTO = {}, HEATBUF = [];
+        let infoBusy = false, tourT = null;
+        const tipOf = a => { const e = INFO[a.icao24]; return (e && e.d && e.d.typecode) || ''; };
+        const tipTag = a => { const t = tipOf(a); return t ? t + ' · ' : ''; };
+        function modelName(d) {
+            const code = (d.typecode || '').toUpperCase();
+            if (TYPES[code]) return TYPES[code] + ' (' + code + ')';
+            const m = d.model || '', mf = d.manufacturer || '';
+            const txt = (mf && !m.toLowerCase().startsWith(mf.toLowerCase().split(' ')[0]) ? mf + ' ' : '') + m;
+            return (txt.trim() || code) + (code && txt.trim() ? ' (' + code + ')' : '');
+        }
+        function infoWant(a, front) {
+            const id = a.icao24, e = INFO[id];
+            if (e) { if (e.st === 'err' && Date.now() - e.t > 300000) delete INFO[id]; else return e.p; }
+            let res; const p = new Promise(r => { res = r; });
+            INFO[id] = { st: 'q', d: null, p, res, t: Date.now(), cs: a.callsign };
+            if (front) infoQ.unshift(id); else infoQ.push(id);
+            infoPump(); return p;
+        }
+        async function infoPump() {
+            if (infoBusy) return; infoBusy = true;
+            while (infoQ.length) {
+                const id = infoQ.shift(), e = INFO[id]; if (!e || e.st !== 'q') continue;
+                try {
+                    const r = await fetch('/api/aircraft/' + id + (e.cs && e.cs !== 'N/A' ? '?cs=' + encodeURIComponent(e.cs) : ''));
+                    if (!r.ok) throw new Error('http');
+                    e.d = await r.json(); e.st = 'ok';
+                } catch (x) { e.st = 'err'; e.t = Date.now(); }
+                e.res(e.d);
+                if (AC[id]) styleMarker(AC[id]);
+                if (selId === id) updateCard();
+                await new Promise(r => setTimeout(r, 120));
+            }
+            infoBusy = false;
+        }
+        function fillInfo(a) {
+            const e = INFO[a.icao24];
+            let model = '—', reg = '—', opr = '—', rt = '—', dst = '—';
+            if (!e || e.st === 'q') { model = reg = opr = rt = 'Yükleniyor…'; }
+            else if (e.st === 'err') { model = 'Bilgi alınamadı'; }
+            else if (e.d && e.d.found) {
+                model = modelName(e.d) || '—'; reg = e.d.registration || '—'; opr = e.d.operator || '—';
+            } else { model = 'Veri tabanında yok'; }
+            if (e && e.st === 'ok' && e.d && e.d.route && e.d.route.from && e.d.route.to) {
+                const r = e.d.route, f = aptOf(r.from), t = aptOf(r.to);
+                rt = esc(r.from) + (f ? ' · ' + esc(f.n) : '') + ' → ' + esc(r.to) + (t ? ' · ' + esc(t.n) : '');
+                if (t && !a.ground && a.velocity > 50) {
+                    const km = hav(a.clat, a.clng, t.lat, t.lng), mn = km / (a.velocity * 1.852) * 60;
+                    dst = num(km) + ' KM · ' + (mn >= 60 ? Math.floor(mn / 60) + ' sa ' + Math.round(mn % 60) + ' dk' : Math.round(mn) + ' dk');
+                }
+            } else if (e && e.st === 'ok') rt = 'Bilinmiyor';
+            $('c-model').textContent = model; $('c-reg').textContent = reg; $('c-opr').textContent = opr;
+            $('c-route').innerHTML = rt; $('c-dest').textContent = dst;
+        }
+        async function loadPhoto(id) {
+            const box = $('c-photo'); box.style.display = 'none'; box.innerHTML = '';
+            let p = PHOTO[id];
+            if (p === undefined) {
+                PHOTO[id] = null;
+                try {
+                    const j = await (await fetch('https://api.planespotters.net/pub/photos/hex/' + id.toUpperCase())).json();
+                    const f = j.photos && j.photos[0];
+                    p = PHOTO[id] = f ? { src: (f.thumbnail_large || f.thumbnail || {}).src, link: f.link, by: f.photographer } : null;
+                } catch (e) { p = PHOTO[id] = null; }
+            }
+            if (selId !== id || !p || !p.src || p.src.indexOf('https://') !== 0) return;
+            const link = p.link && p.link.indexOf('https://www.planespotters.net/') === 0 ? p.link : 'https://www.planespotters.net';
+            box.innerHTML = '<a href="' + esc(link) + '" target="_blank" rel="noopener"><img src="' + esc(p.src) + '" alt=""></a><div class="ph-credit">© ' + esc(p.by || 'Planespotters') + ' · Planespotters.net</div>';
+            box.style.display = 'block';
+        }
+        function gcPts(la1, lo1, la2, lo2, n) {
+            const p1 = [rad(la1), rad(lo1)], p2 = [rad(la2), rad(lo2)];
+            const d = 2 * Math.asin(Math.sqrt(Math.sin((p2[0] - p1[0]) / 2) ** 2 + Math.cos(p1[0]) * Math.cos(p2[0]) * Math.sin((p2[1] - p1[1]) / 2) ** 2));
+            if (d < 1e-6) return [[lo1, la1], [lo2, la2]];
+            const out = [];
+            for (let i = 0; i <= n; i++) {
+                const f = i / n, A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+                const x = A * Math.cos(p1[0]) * Math.cos(p1[1]) + B * Math.cos(p2[0]) * Math.cos(p2[1]);
+                const y = A * Math.cos(p1[0]) * Math.sin(p1[1]) + B * Math.cos(p2[0]) * Math.sin(p2[1]);
+                const z = A * Math.sin(p1[0]) + B * Math.sin(p2[0]);
+                out.push([deg(Math.atan2(y, x)), deg(Math.atan2(z, Math.hypot(x, y)))]);
+            }
+            return out;
+        }
+        function routeCoords(a) {
+            const e = INFO[a.icao24], r = e && e.d && e.d.route; if (!r) return [];
+            const f = aptOf(r.from), t = aptOf(r.to); if (!t) return [];
+            const out = [];
+            if (f) gcPts(f.lat, f.lng, a.clat, a.clng, 20).forEach(p => out.push(p)); else out.push([a.clng, a.clat]);
+            gcPts(a.clat, a.clng, t.lat, t.lng, 24).forEach(p => out.push(p));
+            return out;
+        }
+        function enterEvent(z, a) {
+            if (!a) return;
+            let fired = false;
+            const go = () => {
+                if (fired) return; fired = true;
+                pushEvent('enter', z, a, z.name + ': ' + callOf(a) + (tipOf(a) ? ' [' + tipOf(a) + ']' : '') + ' (' + a.country + ') alana girdi — ' + fAlt(a.altitude));
+            };
+            const e = INFO[a.icao24];
+            if (e && e.st !== 'q') { go(); return; }
+            infoWant(a, true).then(go); setTimeout(go, 1200);
+        }
+        function heatSnap(list) {
+            HEATBUF.push(list.map(f => [f.lng, f.lat])); if (HEATBUF.length > 12) HEATBUF.shift();
+            updateHeat();
+        }
+        function updateHeat() {
+            if (!S.heat) return;
+            const feats = [];
+            HEATBUF.forEach(snap => snap.forEach(p => feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: p }, properties: {} })));
+            setSrc('heat-src', 'heat', { type: 'FeatureCollection', features: feats });
+        }
+        function heatApply() {
+            if (map.getLayer('heat-l')) map.setLayoutProperty('heat-l', 'visibility', S.heat ? 'visible' : 'none');
+            $('btn-heat').classList.toggle('active', !!S.heat);
+            if (S.heat) updateHeat();
+        }
+        function tourStep() {
+            const list = Object.values(AC).filter(a => !a.ground && a.velocity > 150 && pass(a));
+            if (!list.length) return;
+            const a = list[Math.floor(Math.random() * list.length)], id = a.icao24;
+            selectAircraft(id);
+            map.flyTo({ center: [a.clng, a.clat], zoom: 7.5, duration: 2500 });
+            setTimeout(() => { if (selId === id) { follow = true; $('btn-follow').classList.add('on'); } }, 2700);
         }
 
         // ---------- UÇAK SEÇİMİ VE KART ----------
@@ -965,9 +1226,9 @@ RADAR_HTML = r"""
             selId = id; follow = false; $('btn-follow').classList.remove('on');
             if (!id || !AC[id]) {
                 selId = null; $('ac-card').classList.add('hidden');
-                setSrc('trail-sel', 'trailSel', emptyLine()); setSrc('pred', 'pred', emptyLine()); return;
+                setSrc('trail-sel', 'trailSel', emptyLine()); setSrc('pred', 'pred', emptyLine()); setSrc('route-sel', 'routeSel', emptyLine()); $('c-photo').style.display = 'none'; return;
             }
-            AC[id].el.classList.add('sel'); $('ac-card').classList.remove('hidden');
+            AC[id].el.classList.add('sel'); $('ac-card').classList.remove('hidden'); infoWant(AC[id], true); loadPhoto(id);
             updateCard(); updateSelLines();
             if (fly) map.flyTo({ center: [AC[id].clng, AC[id].clat], zoom: Math.max(map.getZoom(), 8) });
         }
@@ -976,7 +1237,7 @@ RADAR_HTML = r"""
             $('c-call').textContent = callOf(a);
             $('c-sub').textContent = a.ground ? 'YERDE' : 'HAVADA';
             $('c-icao').textContent = a.icao24.toUpperCase(); $('c-country').textContent = a.country;
-            $('c-cat').textContent = CAT[a.cat] || '—'; $('c-air').textContent = airlineOf(a) || '—';
+            $('c-cat').textContent = CAT[a.cat] || '—'; $('c-air').textContent = airlineOf(a) || '—'; fillInfo(a);
             $('c-sp-alt').innerHTML = spark(a.hist.map(h => h[0]), '#00e5ff'); $('c-sp-spd').innerHTML = spark(a.hist.map(h => h[1]), '#dfb15b');
             $('c-sp-a-v').textContent = fAlt(a.altitude); $('c-sp-s-v').textContent = fSpd(a.velocity);
             $('btn-watch').classList.toggle('on', matchWatch(a));
@@ -1052,7 +1313,7 @@ RADAR_HTML = r"""
             return list.map(c => {
                 const a = c.a;
                 return '<div class="ac-row' + (appr ? ' appr' : '') + '" data-act="acRow" data-id="' + a.icao24 + '"><span class="dotc" style="background:' + renk(a) + '"></span>' +
-                    '<span><b>' + esc(callOf(a)) + '</b><i>' + esc(a.country) + '</i></span><span class="r1">' + (appr ? fEta(c.eta) : c.d.toFixed(1) + ' KM ' + Math.round(c.b) + '°') + '</span><span class="r2">' + fAlt(a.altitude) + '</span></div>';
+                    '<span><b>' + esc(callOf(a)) + '</b><i>' + esc(tipTag(a) + a.country) + '</i></span><span class="r1">' + (appr ? fEta(c.eta) : c.d.toFixed(1) + ' KM ' + Math.round(c.b) + '°') + '</span><span class="r2">' + fAlt(a.altitude) + '</span></div>';
             }).join('');
         }
         function updateZoneLists() {
@@ -1120,6 +1381,8 @@ RADAR_HTML = r"""
             const low = air.filter(a => a.altitude < 10000).length, mid = air.filter(a => a.altitude >= 10000 && a.altitude < 25000).length, hi = air.length - low - mid;
             const cs = {}; list.forEach(a => { cs[a.country] = (cs[a.country] || 0) + 1; });
             const top = Object.entries(cs).sort((a, b) => b[1] - a[1]).slice(0, 5);
+            const alc = {}; list.forEach(a => { const n = airlineOf(a); if (n) alc[n] = (alc[n] || 0) + 1; });
+            const topAl = Object.entries(alc).sort((a, b) => b[1] - a[1]).slice(0, 5);
             const bar = (l, v, t, c) => '<div class="bar-row"><span>' + esc(l) + '</span><div class="bar"><i style="width:' + (t ? v / t * 100 : 0).toFixed(0) + '%;background:' + c + '"></i></div><b>' + v + '</b></div>';
             $('st-title').textContent = n + ' UÇAK';
             $('st-body').innerHTML =
@@ -1129,6 +1392,7 @@ RADAR_HTML = r"""
                 '<div class="t-row"><span>EN YÜKSEK</span><span>' + (high ? esc(callOf(high)) + ' · ' + fAlt(high.altitude) : '—') + '</span></div>' +
                 '<div class="sp-lbl"><span>İRTİFA DAĞILIMI</span></div>' + bar('ALÇAK', low, air.length, '#ffea00') + bar('ORTA', mid, air.length, '#ff9100') + bar('YÜKSEK', hi, air.length, '#00e5ff') +
                 '<div class="sp-lbl"><span>ÜLKELERE GÖRE</span></div>' + top.map(t => bar(t[0].substr(0, 11), t[1], top[0][1], 'var(--gold)')).join('') +
+                (topAl.length ? '<div class="sp-lbl"><span>HAVAYOLLARI</span></div>' + topAl.map(t => bar(t[0].substr(0, 11), t[1], topAl[0][1], '#d1b3ff')).join('') : '') +
                 '<div class="sp-lbl"><span>UÇAK SAYISI (SON OTURUM)</span></div>' + spark(COUNTS, 'var(--cyan)');
         }
 
@@ -1170,11 +1434,13 @@ RADAR_HTML = r"""
                     if (inside.size) pushEvent('info', z, null, z.name + ': tarama başladığında alanda ' + inside.size + ' hava aracı vardı.', { silent: true });
                     return;
                 }
-                inside.forEach(id => { if (!z.inside.has(id)) { const a = AC[id]; pushEvent('enter', z, a, z.name + ': ' + callOf(a) + ' (' + a.country + ') alana girdi — ' + fAlt(a.altitude)); } });
+                inside.forEach(id => { if (!z.inside.has(id)) enterEvent(z, AC[id]); });
                 z.inside.forEach(id => { if (!inside.has(id)) pushEvent('exit', z, AC[id] || null, z.name + ': ' + (z.names[id] || id) + ' alandan ayrıldı'); });
                 z.approaching.forEach(ap => { if (!z.apprSet.has(ap.a.icao24)) pushEvent('approach', z, ap.a, z.name + ': ' + callOf(ap.a) + ' yaklaşıyor — tahmini giriş ' + fEta(ap.eta)); });
                 z.inside = inside; z.apprSet = apprNow;
             });
+            const az0 = activeZone();
+            if (az0) { az0.contacts.slice().sort((x, y) => x.d - y.d).slice(0, 25).forEach(c => infoWant(c.a)); az0.approaching.slice(0, 10).forEach(c => infoWant(c.a)); }
             updateStatus(); updateZoneLists();
             if (++stTick % 2 === 0) updateStats();
             const az = activeZone(); $('scope-title').textContent = az ? az.name : '—'; $('wx-title').textContent = az ? az.name : '—';
@@ -1474,7 +1740,7 @@ RADAR_HTML = r"""
             const by = { dist: (a, b) => a._d - b._d, alt: (a, b) => b.altitude - a.altitude, spd: (a, b) => b.velocity - a.velocity, call: (a, b) => callOf(a).localeCompare(callOf(b)) };
             list.sort(by[z || sort !== 'dist' ? sort : 'alt'] || by.alt);
             $('ac-list-count').textContent = list.length + ' / ' + Object.keys(AC).length;
-            $('ac-list').innerHTML = list.slice(0, 80).map(a => '<div class="ac-row" data-act="acRow" data-id="' + a.icao24 + '"><span class="dotc" style="background:' + renk(a) + '"></span><span><b>' + esc(callOf(a)) + '</b><i>' + esc(a.country) + '</i></span>' +
+            $('ac-list').innerHTML = list.slice(0, 80).map(a => '<div class="ac-row" data-act="acRow" data-id="' + a.icao24 + '"><span class="dotc" style="background:' + renk(a) + '"></span><span><b>' + esc(callOf(a)) + '</b><i>' + esc(tipTag(a) + a.country) + '</i></span>' +
                 '<span class="r1">' + (z && sort === 'dist' ? a._d.toFixed(0) + ' KM' : fSpd(a.velocity)) + '</span><span class="r2">' + fAlt(a.altitude) + '</span></div>').join('') || '<div class="empty">Filtreye uyan uçak yok.</div>';
         }
         function applyFilter() { for (const id in AC) AC[id].el.style.display = pass(AC[id]) ? '' : 'none'; updateTrailsAll(); if (activeTab === 'ac') renderAcList(); }
@@ -1519,7 +1785,7 @@ RADAR_HTML = r"""
                 map.setPaintProperty('night-layer', 'fill-opacity', S.terminator ? 0.42 : 0);
                 map.setPaintProperty('night-border', 'line-opacity', S.terminator ? 0.5 : 0);
             }
-            airportsApply(); updateTrailsAll();
+            airportsApply(); updateTrailsAll(); heatApply();
         }
         document.addEventListener('change', e => {
             const el = e.target;
@@ -1664,6 +1930,16 @@ RADAR_HTML = r"""
                 window.open(a.callsign !== 'N/A' ? 'https://www.flightradar24.com/' + encodeURIComponent(a.callsign.toLowerCase()) : 'https://opensky-network.org/aircraft-profile?icao24=' + a.icao24, '_blank', 'noopener');
             },
             photo: () => { const a = AC[selId]; if (a) window.open('https://www.planespotters.net/hex/' + a.icao24.toUpperCase(), '_blank', 'noopener'); },
+            heat: () => { S.heat = !S.heat; save(); applySettings(); },
+            cinema: () => {
+                const on = document.body.classList.toggle('cinema'); $('btn-cinema').classList.toggle('active', on);
+                if (on) toast('Sinematik mod açık — çıkmak için C veya Esc', 'info', 3500);
+            },
+            tour: () => {
+                if (tourT) { clearInterval(tourT); tourT = null; $('btn-tour').classList.remove('spotter-active'); toast('Oto gezi kapatıldı.', 'info', 3000); return; }
+                $('btn-tour').classList.add('spotter-active'); toast('Oto gezi: her 15 saniyede başka bir uçağa geçilir (tekrar bas: durdur).', 'info', 4500);
+                tourStep(); tourT = setInterval(tourStep, 15000);
+            },
             goCity: b => { const c = CITIES[+b.dataset.i]; map.flyTo({ center: [c[2], c[1]], zoom: 9, pitch: 0 }); setTicker(c[0] + ' üzerine gidiliyor...'); },
             apZone: b => { const ap = AIRPORTS[+b.dataset.i]; zoneEkle(ap.lat, ap.lng, ap.icao); ap.mk.getPopup().remove(); },
             apGo: b => { const ap = AIRPORTS[+b.dataset.i]; map.flyTo({ center: [ap.lng, ap.lat], zoom: 11 }); ap.mk.getPopup().remove(); }
@@ -1678,6 +1954,7 @@ RADAR_HTML = r"""
             const tg = document.activeElement && document.activeElement.tagName;
             if (e.key === 'Escape') {
                 if ($('help-modal').classList.contains('show')) { ACT.helpClose(); return; }
+                if (document.body.classList.contains('cinema')) { ACT.cinema(); return; }
                 if (tool) { setTool(tool); return; }
                 if (selId) { selectAircraft(null); return; }
                 if (tg === 'INPUT') document.activeElement.blur(); return;
@@ -1685,7 +1962,7 @@ RADAR_HTML = r"""
             if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
             const k = e.key.toLowerCase();
             const map2 = { s: 'spotter', o: 'ruler', g: 'locate', r: 'center', t: 'terminator', l: 'labels', i: 'trails', a: 'airports', y: 'refresh', x: 'clear', f: 'full',
-                           p: 'panel', m: 'mute', v: 'vectors', w: 'widgets', b: 'note', u: 'watch', n: 'north', k: 'follow', '?': 'help', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut' };
+                           p: 'panel', m: 'mute', v: 'vectors', w: 'widgets', b: 'note', u: 'watch', n: 'north', k: 'follow', h: 'heat', c: 'cinema', e: 'tour', '?': 'help', '+': 'zoomIn', '=': 'zoomIn', '-': 'zoomOut' };
             if (k === ' ') { e.preventDefault(); ACT.pause(); return; }
             if (k === 'z') { zoneFocus(); return; }
             if (k === '1') ACT.proj({ dataset: { v: 'globe' } }); else if (k === '2') ACT.proj({ dataset: { v: 'mercator' } });
@@ -1698,6 +1975,214 @@ RADAR_HTML = r"""
         setInterval(zulu, 1000); zulu();
         setInterval(tickPositions, 500);
         setInterval(analyze, 1000);
+
+        // ---------- AÇILIŞ ANİMASYONU ----------
+        function introBaslat() {
+            const root = $('intro');
+            if (!root) return;
+            const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (!S.intro || reduce) { root.remove(); return; }
+
+            const cvI = $('intro-canvas'), g = cvI.getContext('2d');
+            const T_WELCOME = 2.4, T_END = 8.5;
+            const BOOT = [[0.4, 'ÇEKİRDEK BAŞLATILDI'], [1.1, 'HARİTA MOTORU YÜKLENİYOR'], [1.9, 'OPENSKY AĞINA BAĞLANILIYOR'], [3.0, '#N'], [4.6, 'RADAR SENSÖRLERİ KALİBRE EDİLDİ'], [6.0, 'SİSTEM HAZIR']];
+            { const hr = new Date().getHours(); $('intro-hello').textContent = hr < 5 ? 'İYİ GECELER' : hr < 12 ? 'GÜNAYDIN' : hr < 18 ? 'İYİ GÜNLER' : 'İYİ AKŞAMLAR'; }
+            const cl = v => Math.max(0, Math.min(1, v)), ie = v => 1 - Math.pow(1 - v, 3);
+
+            // Açılıştan sonra sırayla görünecek bölümler
+            const SEQ = [['.top-header'], ['.left-toolbar', 2800], ['.wdg[data-w="scope"]'], ['.wdg[data-w="wx"]'], ['.wdg[data-w="stats"]'],
+                         ['#main-panel'], ['.bottom-left-hud'], ['.bottom-right-nav'], ['.bottom-bar']];
+            SEQ.forEach(s => document.querySelectorAll(s[0]).forEach(el => el.classList.add('rv-wait')));
+            document.querySelectorAll('.left-toolbar > *').forEach((el, i) => el.style.setProperty('--i', i));
+            document.body.classList.add('intro-run');
+
+            // Harita yavaşça yaklaşır
+            map.jumpTo({ zoom: 3.7 });
+            map.easeTo({ zoom: 4.8, duration: (T_END + 0.8) * 1000, easing: v => 1 - Math.pow(1 - v, 2) });
+
+            // Rotalar (birim daire koordinatları) ve üzerlerindeki uçaklar
+            const A = (d, r) => ({ x: Math.sin(rad(d)) * (r || 1), y: -Math.cos(rad(d)) * (r || 1) });
+            const HA = { x: -0.32, y: -0.22 }, HB = { x: 0.12, y: 0.18 };
+            const CALLS = ['THY41', 'PGT2208', 'SXS7Q', 'AJA312', 'UAE122', 'QTR17', 'DLH69Y', 'AFR1590', 'THY1893', 'RYR5517', 'WZZ4102', 'ETD88', 'KLM1651', 'FDB743', 'BAW108', 'AEE654', 'MSR725', 'THY7'];
+            const COLS = ['#ffea00', '#ff9100', '#00e5ff'];
+            const ROUTES = [
+                [A(292), A(118)], [A(18), A(198)], [A(248), A(52)], [A(158), A(338)],
+                [HA, A(96)], [HA, A(165)], [HA, A(335)], [HB, A(22)], [HB, A(252)], [HB, A(130)]
+            ].map((r, i) => ({
+                a: r[0], b: r[1], t0: 0.8 + i * 0.28, sp: 0.045 + (i % 4) * 0.012,
+                pl: [0, 1].map(k => ({ o: (i * 0.37 + k * 0.5) % 1, dir: k ? -1 : 1, ph: i * 1.3 + k * 2.6, col: COLS[(i + k) % 3], call: CALLS[(i * 2 + k) % CALLS.length] }))
+            }));
+            const PLANE_PATH = new Path2D('M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z');
+
+            let w = 0, h = 0, t0 = performance.now(), done = false, raf = 0, welcomed = false;
+            function size() {
+                const d = window.devicePixelRatio || 1; w = innerWidth; h = innerHeight;
+                cvI.width = w * d; cvI.height = h * d; g.setTransform(d, 0, 0, d, 0, 0);
+            }
+            size(); window.addEventListener('resize', size);
+
+            function frame(now) {
+                raf = requestAnimationFrame(frame);
+                const t = Math.max(0, (now - t0) / 1000);
+                const cx0 = w / 2, cy0 = h * 0.42, R = Math.min(w * 0.43, h * 0.345), pr = ie(cl(t / 1.6)), Rp = R * pr;
+                g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h);
+
+                // karanlık perde ve radar dairesinin içinde görünen harita
+                g.fillStyle = 'rgba(3,4,7,0.9)'; g.fillRect(0, 0, w, h);
+                g.globalCompositeOperation = 'destination-out';
+                const hg = g.createRadialGradient(cx0, cy0, Rp * 0.85, cx0, cy0, Rp * 1.03 + 0.5);
+                hg.addColorStop(0, 'rgba(0,0,0,0.86)'); hg.addColorStop(1, 'rgba(0,0,0,0)');
+                g.fillStyle = hg; g.beginPath(); g.arc(cx0, cy0, Rp * 1.03 + 0.5, 0, 6.2832); g.fill();
+                g.globalCompositeOperation = 'source-over';
+
+                // silik ızgara
+                g.strokeStyle = 'rgba(' + ACC_RGB + ',0.035)'; g.lineWidth = 1; g.beginPath();
+                for (let x = cx0 % 56; x < w; x += 56) { g.moveTo(x, 0); g.lineTo(x, h); }
+                for (let y = cy0 % 56; y < h; y += 56) { g.moveTo(0, y); g.lineTo(w, y); }
+                g.stroke();
+
+                // mesafe halkaları
+                [0.25, 0.5, 0.75, 1].forEach((f, i) => {
+                    const p = ie(cl((t - 0.15 - i * 0.18) / 1)); if (p <= 0) return;
+                    g.beginPath(); g.arc(cx0, cy0, R * f * p, 0, 6.2832);
+                    g.setLineDash(f === 1 ? [] : [2, 6]); g.lineWidth = f === 1 ? 1.8 : 1;
+                    g.strokeStyle = 'rgba(' + ACC_RGB + ',' + (f === 1 ? 0.9 : 0.3) + ')';
+                    g.shadowColor = 'rgba(' + ACC_RGB + ',1)'; g.shadowBlur = f === 1 ? 14 : 0; g.stroke(); g.shadowBlur = 0;
+                });
+                g.setLineDash([]);
+                // artı çizgisi ve derece ölçeği
+                g.strokeStyle = 'rgba(' + ACC_RGB + ',0.2)'; g.lineWidth = 1; g.beginPath();
+                g.moveTo(cx0 - Rp, cy0); g.lineTo(cx0 + Rp, cy0); g.moveTo(cx0, cy0 - Rp); g.lineTo(cx0, cy0 + Rp); g.stroke();
+                g.strokeStyle = 'rgba(' + ACC_RGB + ',0.7)'; g.beginPath();
+                for (let d = 0; d < 360; d += 10) {
+                    const big = d % 30 === 0, s = Math.sin(rad(d)), c = -Math.cos(rad(d)), k2 = big ? 1.06 : 1.03;
+                    g.moveTo(cx0 + s * Rp, cy0 + c * Rp); g.lineTo(cx0 + s * Rp * k2, cy0 + c * Rp * k2);
+                }
+                g.stroke();
+                if (t > 1) {
+                    g.font = '700 11px JetBrains Mono, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                    g.fillStyle = 'rgba(223,177,91,' + cl((t - 1) / 0.8) + ')';
+                    [['K', 0], ['D', 90], ['G', 180], ['B', 270]].forEach(l => g.fillText(l[0], cx0 + Math.sin(rad(l[1])) * R * 1.14, cy0 - Math.cos(rad(l[1])) * R * 1.14));
+                    g.textBaseline = 'alphabetic';
+                }
+
+                // tarama ışını
+                const swA = cl((t - 0.3) / 0.6), ang = ((t - 0.3) * 115 % 360 + 360) % 360;
+                if (swA > 0) {
+                    const n = 30, step = 75 / n;
+                    for (let i = 0; i < n; i++) {
+                        g.beginPath(); g.moveTo(cx0, cy0); g.arc(cx0, cy0, Rp, rad(ang - 75 + i * step - 90), rad(ang - 75 + (i + 1) * step - 90)); g.closePath();
+                        g.fillStyle = 'rgba(' + ACC_RGB + ',' + (Math.pow((i + 1) / n, 2.2) * 0.4 * swA).toFixed(3) + ')'; g.fill();
+                    }
+                    g.beginPath(); g.moveTo(cx0, cy0); g.lineTo(cx0 + Math.sin(rad(ang)) * Rp, cy0 - Math.cos(rad(ang)) * Rp);
+                    g.lineWidth = 2; g.strokeStyle = 'rgba(' + ACC_RGB + ',' + (0.95 * swA).toFixed(2) + ')'; g.shadowColor = 'rgba(' + ACC_RGB + ',1)'; g.shadowBlur = 12; g.stroke(); g.shadowBlur = 0;
+                }
+
+                // rotalar ve üzerinde yanıp sönen uçaklar
+                ROUTES.forEach(r => {
+                    const p = ie(cl((t - r.t0) / 1.3)); if (p <= 0) return;
+                    const X = u => cx0 + (r.a.x + (r.b.x - r.a.x) * u) * R, Y = u => cy0 + (r.a.y + (r.b.y - r.a.y) * u) * R;
+                    g.setLineDash([5, 6]); g.lineDashOffset = -t * 8; g.lineWidth = 1.1; g.strokeStyle = 'rgba(' + ACC_RGB + ',0.42)';
+                    g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(p), Y(p)); g.stroke(); g.setLineDash([]); g.lineDashOffset = 0;
+                    g.beginPath(); g.arc(X(0), Y(0), 2.4, 0, 6.2832); g.fillStyle = 'rgba(223,177,91,0.9)'; g.fill();
+                    if (p < 1) {
+                        g.beginPath(); g.arc(X(p), Y(p), 3, 0, 6.2832); g.fillStyle = '#fff'; g.shadowColor = 'rgba(' + ACC_RGB + ',1)'; g.shadowBlur = 12; g.fill(); g.shadowBlur = 0;
+                    }
+                    const ramp = cl((t - r.t0 - 1.2) / 1.5); if (ramp <= 0) return;
+                    r.pl.forEach(pl => {
+                        const u = (((pl.o + pl.dir * r.sp * (t - r.t0)) % 1) + 1) % 1, x = X(u), y = Y(u);
+                        const hd = Math.atan2((r.b.x - r.a.x) * pl.dir, -(r.b.y - r.a.y) * pl.dir);
+                        const brg = (deg(Math.atan2(x - cx0, -(y - cy0))) + 360) % 360, diff = (ang - brg + 360) % 360;
+                        const blink = Math.pow(0.5 + 0.5 * Math.sin(t * 1.3 + pl.ph), 1.6), flash = diff < 70 ? Math.pow(1 - diff / 70, 2) * 0.55 : 0;
+                        const al = Math.min(1, blink * 0.85 + flash * swA) * ramp; if (al < 0.02) return;
+                        g.save(); g.translate(x, y); g.globalAlpha = al;
+                        g.beginPath(); g.arc(0, 0, 11 + (1 - blink) * 5, 0, 6.2832); g.lineWidth = 1; g.strokeStyle = 'rgba(' + ACC_RGB + ',0.55)'; g.stroke();
+                        g.font = '600 8.5px JetBrains Mono, monospace'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = 'rgba(3,4,7,0.85)';
+                        g.strokeText(pl.call, 14, -10); g.fillStyle = 'rgba(230,237,243,0.9)'; g.fillText(pl.call, 14, -10);
+                        g.rotate(hd); g.scale(15 / 24, 15 / 24); g.translate(-12, -12);
+                        g.fillStyle = pl.col; g.shadowColor = pl.col; g.shadowBlur = 10; g.fill(PLANE_PATH);
+                        g.restore();
+                    });
+                });
+                // merkez
+                g.beginPath(); g.arc(cx0, cy0, 2.6, 0, 6.2832); g.fillStyle = '#fff'; g.fill();
+
+                // radar vuruşu: merkezden yayılan halka
+                if (swA > 0) {
+                    const pp = (t * 0.32) % 1;
+                    g.beginPath(); g.arc(cx0, cy0, Rp * pp, 0, 6.2832); g.lineWidth = 1;
+                    g.strokeStyle = 'rgba(' + ACC_RGB + ',' + ((1 - pp) * 0.35 * swA).toFixed(3) + ')'; g.stroke();
+                }
+                // gerçek canlı uçaklar: tarama ışını geçince parlayan noktalar
+                if (t > 2.2) {
+                    const bk = cl((t - 2.2) / 1.2);
+                    for (const id in AC) {
+                        const q = AC[id], pt = map.project([q.clng, q.clat]), dx = pt.x - cx0, dy = pt.y - cy0;
+                        if (dx * dx + dy * dy > Rp * Rp * 0.94) continue;
+                        const bb = (deg(Math.atan2(dx, -dy)) + 360) % 360, df = (ang - bb + 360) % 360;
+                        const fd = df < 150 ? Math.pow(1 - df / 150, 1.5) : 0;
+                        g.beginPath(); g.arc(pt.x, pt.y, 1.7, 0, 6.2832);
+                        g.fillStyle = 'rgba(' + ACC_RGB + ',' + (bk * (0.12 + 0.8 * fd)).toFixed(3) + ')'; g.fill();
+                    }
+                }
+                // köşe çerçeveleri ve başlık bilgileri
+                const ha = cl((t - 0.2) / 0.8);
+                if (ha > 0) {
+                    const m = 18, L = 28;
+                    g.strokeStyle = 'rgba(223,177,91,' + (0.55 * ha).toFixed(2) + ')'; g.lineWidth = 1.5; g.beginPath();
+                    [[m, m, 1, 1], [w - m, m, -1, 1], [m, h - m, 1, -1], [w - m, h - m, -1, -1]].forEach(c => {
+                        g.moveTo(c[0] + c[2] * L, c[1]); g.lineTo(c[0], c[1]); g.lineTo(c[0], c[1] + c[3] * L);
+                    });
+                    g.stroke();
+                    g.font = '700 10px JetBrains Mono, monospace'; g.textBaseline = 'alphabetic';
+                    g.textAlign = 'left'; g.fillStyle = 'rgba(223,177,91,' + (0.85 * ha).toFixed(2) + ')'; g.fillText('GÖKSEL // v3.0', 34, 40);
+                    g.fillStyle = 'rgba(139,148,158,' + ha.toFixed(2) + ')'; g.fillText('SİVİL HAVA SAHASI RADARI', 34, 54);
+                    const nd = new Date();
+                    g.textAlign = 'right'; g.fillStyle = 'rgba(223,177,91,' + (0.85 * ha).toFixed(2) + ')'; g.fillText('UTC ' + nd.toISOString().substr(11, 8), w - 34, 40);
+                    g.fillStyle = 'rgba(' + ACC_RGB + ',' + ha.toFixed(2) + ')'; g.fillText('TSİ ' + new Date(nd.getTime() + 3 * 3600000).toISOString().substr(11, 8), w - 34, 54);
+                }
+                // açılış günlüğü (geniş ekranlarda)
+                if (w >= 1100) {
+                    g.font = '600 10.5px JetBrains Mono, monospace'; g.textAlign = 'left';
+                    BOOT.forEach((b, i) => {
+                        if (t < b[0]) return;
+                        const n = Object.keys(AC).length;
+                        const txt = b[1] === '#N' ? (n ? n + ' HAVA ARACI TESPİT EDİLDİ' : 'CANLI VERİ BEKLENİYOR…') : b[1];
+                        const typed = (t - b[0]) * 42;
+                        g.fillStyle = i === BOOT.length - 1 ? 'rgba(0,230,118,0.95)' : 'rgba(' + ACC_RGB + ',0.8)';
+                        g.fillText('> ' + txt.substr(0, Math.floor(typed)) + (typed < txt.length && Math.floor(now / 250) % 2 ? '▌' : ''), 26, h - 30 - (BOOT.length - 1 - i) * 16);
+                    });
+                }
+
+                if (!welcomed && t >= T_WELCOME) { welcomed = true; $('intro-welcome').classList.add('show'); }
+                $('intro-bar').style.width = (cl(t / T_END) * 100).toFixed(1) + '%';
+                if (!done && t >= T_END) finish(false);
+            }
+
+            function reveal(s) {
+                document.querySelectorAll(s[0]).forEach(el => {
+                    el.classList.remove('rv-wait'); el.classList.add('rv-in');
+                    setTimeout(() => el.classList.remove('rv-in'), s[1] || 1500);
+                });
+            }
+            function finish(fast) {
+                if (done) return; done = true;
+                document.body.classList.remove('intro-run');
+                document.removeEventListener('keydown', onKey, true);
+                root.classList.add('out');
+                if (fast) { root.style.transitionDuration = '.45s'; map.stop(); map.easeTo({ zoom: 4.8, duration: 700 }); }
+                setTimeout(() => { cancelAnimationFrame(raf); window.removeEventListener('resize', size); root.remove(); }, fast ? 600 : 1300);
+                const start = fast ? 100 : 600, gap = fast ? 110 : 600;
+                SEQ.forEach((s, i) => setTimeout(() => reveal(s), start + i * gap));
+            }
+            function onKey(e) {
+                e.stopPropagation();
+                if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); finish(true); }
+            }
+            document.addEventListener('keydown', onKey, true);
+            root.addEventListener('click', () => finish(true));
+            requestAnimationFrame(frame);
+        }
 
         // ---------- AÇILIŞ ----------
         const saved = load();
@@ -1713,6 +2198,7 @@ RADAR_HTML = r"""
         renderZones(); renderNotes(); renderWx(activeZone()); applySettings(); updateStats();
         setInterval(() => fetchWeather(activeZone()), 600000);
         setTimeout(radarTaramasi, 800);
+        introBaslat();
     })();
     </script>
 </body>
@@ -1772,6 +2258,100 @@ def fetch_flights():
 
     return {"ok": True, "auth_mode": TOKEN_CACHE["mode"], "flights": flights,
             "data_age": data_age, "remaining": remaining}
+
+
+# ---------- UÇAK BİLGİSİ (model, tescil, işletmeci, rota) ----------
+# Veri önce hexdb.io, bulunamazsa OpenSky metadata servisinden alınır ve bellekte önbelleğe yazılır.
+INFO_CACHE = {}
+ROUTE_CACHE = {}
+INFO_TTL = 24 * 3600
+NEG_TTL = 600
+HEX_RE = re.compile(r"^[0-9a-f]{6}$")
+CS_RE = re.compile(r"^[A-Z0-9]{2,8}$")
+HTTP_HEADERS = {"User-Agent": "goksel-radar/3.0 (+https://github.com/fur24kan41-ctrl/goksel-radar)"}
+
+
+def _cache_get(store, key):
+    item = store.get(key)
+    if item and time.time() < item[0]:
+        return item[1]
+    return None
+
+
+def _cache_put(store, key, value, ttl):
+    if len(store) > 5000:
+        store.clear()
+    store[key] = (time.time() + ttl, value)
+
+
+def _txt(v):
+    return str(v).strip() if v is not None else ""
+
+
+def lookup_aircraft(icao24):
+    info = {"found": False, "icao24": icao24, "registration": "", "manufacturer": "",
+            "model": "", "typecode": "", "operator": ""}
+    try:
+        r = requests.get(f"https://hexdb.io/api/v1/aircraft/{icao24}", headers=HTTP_HEADERS, timeout=6)
+        if r.status_code == 200:
+            j = r.json()
+            if isinstance(j, dict):
+                info.update(registration=_txt(j.get("Registration")), manufacturer=_txt(j.get("Manufacturer")),
+                            model=_txt(j.get("Type")), typecode=_txt(j.get("ICAOTypeCode")),
+                            operator=_txt(j.get("RegisteredOwners")))
+    except Exception:
+        pass
+    if not (info["typecode"] or info["model"]):
+        try:
+            r = requests.get(f"https://opensky-network.org/api/metadata/aircraft/icao/{icao24}",
+                             headers=HTTP_HEADERS, timeout=6)
+            if r.status_code == 200:
+                j = r.json()
+                if isinstance(j, dict):
+                    info.update(registration=info["registration"] or _txt(j.get("registration")),
+                                manufacturer=_txt(j.get("manufacturerName")), model=_txt(j.get("model")),
+                                typecode=_txt(j.get("typecode")),
+                                operator=info["operator"] or _txt(j.get("operator")) or _txt(j.get("owner")))
+        except Exception:
+            pass
+    info["found"] = bool(info["typecode"] or info["model"] or info["registration"])
+    return info
+
+
+def lookup_route(callsign):
+    try:
+        r = requests.get(f"https://hexdb.io/api/v1/route/icao/{callsign}", headers=HTTP_HEADERS, timeout=6)
+        if r.status_code == 200:
+            j = r.json()
+            parts = [p for p in _txt(j.get("route") if isinstance(j, dict) else "").split("-") if p]
+            if len(parts) >= 2:
+                return {"from": parts[0], "to": parts[-1]}
+    except Exception:
+        pass
+    return None
+
+
+@app.route('/api/aircraft/<icao24>')
+def api_aircraft(icao24):
+    icao24 = icao24.lower()
+    if not HEX_RE.match(icao24):
+        return jsonify({"found": False, "error": "gecersiz icao24"}), 400
+
+    info = _cache_get(INFO_CACHE, icao24)
+    if info is None:
+        info = lookup_aircraft(icao24)
+        _cache_put(INFO_CACHE, icao24, info, INFO_TTL if info["found"] else NEG_TTL)
+
+    out = dict(info)
+    out["route"] = None
+    cs = (request.args.get("cs") or "").strip().upper()
+    if CS_RE.match(cs):
+        route = _cache_get(ROUTE_CACHE, cs)
+        if route is None:
+            route = lookup_route(cs) or {}
+            _cache_put(ROUTE_CACHE, cs, route, 1800 if route else 600)
+        out["route"] = route or None
+    return jsonify(out)
 
 
 @app.route('/')
